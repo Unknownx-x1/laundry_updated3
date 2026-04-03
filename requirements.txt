@@ -1,0 +1,14 @@
+flask
+flask-sqlalchemy
+flask-cors
+qrcode
+python-dotenv
+flask-marshmallow
+marshmallow-sqlalchemy
+
+# Schedule OCR upload (image/PDF)
+easyocr
+opencv-python
+pillow
+pdf2image
+numpy

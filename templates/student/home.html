@@ -1,0 +1,223 @@
+{% extends "student/student_layout.html" %}
+
+{% block student_content %}
+<div class="space-y-6">
+    <div>
+        <h1 id="greeting" class="text-3xl font-bold text-gray-900">Student Dashboard</h1>
+        <p id="student-line" class="text-sm text-gray-500 mt-1"></p>
+    </div>
+
+    <div id="booking-section" class="bg-white border border-gray-200 rounded-xl shadow-sm p-5 hidden">
+        <h2 class="text-lg font-semibold text-gray-900 mb-4">Book a Laundry Slot</h2>
+        <div class="space-y-4">
+            <div>
+                <label class="block text-sm font-medium text-gray-700 mb-2">Select Date</label>
+                <input type="date" id="date-picker" class="border border-gray-300 rounded-md p-2 w-full sm:w-auto focus:ring-blue-500 focus:border-blue-500">
+            </div>
+            
+            <div id="slots-container" class="hidden">
+                <label class="block text-sm font-medium text-gray-700 mb-2">Available Time Slots</label>
+                <div id="slots-grid" class="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                    <!-- Slots rendered here -->
+                </div>
+            </div>
+
+            <button id="book-btn" class="hidden px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-md text-sm font-medium w-full sm:w-auto disabled:opacity-50 mt-4">
+                Confirm Booking
+            </button>
+            <p id="book-msg" class="text-sm mt-2"></p>
+        </div>
+    </div>
+
+    <div id="active-booking-section" class="hidden rounded-xl border p-5 shadow-sm bg-blue-50 border-blue-200 text-blue-900">
+        <h2 class="text-lg font-semibold mb-2">Your Active Booking</h2>
+        <div class="flex flex-col space-y-1 text-sm">
+            <p><strong>Code:</strong> <span id="ab-token" class="font-mono bg-white px-2 py-0.5 rounded border border-blue-100"></span></p>
+            <p><strong>Date:</strong> <span id="ab-date"></span></p>
+            <p><strong>Slot:</strong> <span id="ab-slot"></span></p>
+            <p><strong>Status:</strong> <span id="ab-status" class="uppercase tracking-wide font-semibold text-xs py-0.5 px-2 rounded bg-blue-200 text-blue-800"></span></p>
+        </div>
+        <p class="text-xs mt-3 text-blue-700">You can only have one active booking at a time.</p>
+    </div>
+
+    <div class="bg-white border border-gray-200 rounded-xl shadow-sm p-5">
+        <h2 class="text-lg font-semibold text-gray-900 mb-2">Quick Actions</h2>
+        <div class="flex flex-wrap gap-2">
+            <a href="/student/status" class="px-3 py-2 rounded-md bg-blue-50 text-blue-700 text-sm font-medium">View Laundry Status</a>
+            <a href="/student/token-generation" class="px-3 py-2 rounded-md bg-sky-50 text-sky-700 text-sm font-medium">Token Generation</a>
+            <a href="/student/notifications" class="px-3 py-2 rounded-md bg-emerald-50 text-emerald-700 text-sm font-medium">View Notifications</a>
+            <a href="/student/complaints" class="px-3 py-2 rounded-md bg-rose-50 text-rose-700 text-sm font-medium">Report Issue</a>
+            <a href="/student/lost-found" class="px-3 py-2 rounded-md bg-amber-50 text-amber-700 text-sm font-medium">Lost &amp; Found</a>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(async function () {
+    const sid = localStorage.getItem('studentId');
+    if (!sid) {
+        window.location.replace('/student/register');
+        return;
+    }
+
+    let selectedSlot = null;
+
+    function getStudentBatchStatusLabel(batch) {
+        if (!batch) return '-';
+        if (batch.status === 'booked' || batch.status === 'pending') return 'Not Submitted';
+        if (batch.status === 'collected') return 'Submitted';
+        if (batch.status === 'washing') return 'Washing';
+        if (batch.status === 'washed') return 'Ready';
+        if (batch.status === 'pickedUp') return 'Picked Up';
+        return batch.status;
+    }
+
+    try {
+        const studentRes = await fetch('/api/students/' + encodeURIComponent(sid));
+        if (!studentRes.ok) throw new Error('Student not found');
+        const student = await studentRes.json();
+
+        document.getElementById('greeting').textContent = 'Hello, ' + ((student.name || 'Student').split(' ')[0]) + '!';
+        document.getElementById('student-line').textContent = 'Floor ' + student.floor + ' - Room ' + student.roomNumber;
+
+        // Check active booking
+        const batchesRes = await fetch(`/api/batches?studentId=${sid}`);
+        const batches = await batchesRes.json();
+        const activeBatches = (batches || []).filter(b => b.status !== 'pickedUp');
+        
+        if (activeBatches.length > 0) {
+            // Show active booking
+            const ab = activeBatches[0];
+            let bookingNo = '-';
+            try {
+                const tokenStateRes = await fetch('/api/token-generation/current?studentId=' + encodeURIComponent(sid));
+                if (tokenStateRes.ok) {
+                    const tokenState = await tokenStateRes.json();
+                    bookingNo = tokenState.bookingNo || '-';
+                }
+            } catch (err) {
+                console.error(err);
+            }
+            document.getElementById('booking-section').classList.add('hidden');
+            document.getElementById('active-booking-section').classList.remove('hidden');
+            document.querySelector('#active-booking-section strong').textContent = 'Booking No:';
+            document.getElementById('ab-token').textContent = bookingNo;
+            document.getElementById('ab-date').textContent = ab.scheduledDate || 'Unscheduled';
+            document.getElementById('ab-slot').textContent = ab.timeSlot || 'Any';
+            document.getElementById('ab-status').textContent = getStudentBatchStatusLabel(ab);
+        } else {
+            // Show booking section
+            document.getElementById('booking-section').classList.remove('hidden');
+            const dt = new Date();
+            const todayStr = dt.getFullYear() + "-" + String(dt.getMonth()+1).padStart(2,'0') + "-" + String(dt.getDate()).padStart(2,'0');
+            document.getElementById('date-picker').min = todayStr;
+        }
+    } catch (e) {
+        console.error(e);
+        document.getElementById('student-line').textContent = 'Could not load your data.';
+    }
+
+    const datePicker = document.getElementById('date-picker');
+    const slotsContainer = document.getElementById('slots-container');
+    const slotsGrid = document.getElementById('slots-grid');
+    const bookBtn = document.getElementById('book-btn');
+    const bookMsg = document.getElementById('book-msg');
+
+    datePicker.addEventListener('change', async function() {
+        const dateVal = this.value;
+        if (!dateVal) {
+            slotsContainer.classList.add('hidden');
+            bookBtn.classList.add('hidden');
+            return;
+        }
+
+        slotsContainer.classList.remove('hidden');
+        slotsGrid.innerHTML = '<p class="text-sm text-gray-500 col-span-2">Loading slots...</p>';
+        selectedSlot = null;
+        bookBtn.classList.add('hidden');
+        bookMsg.textContent = '';
+
+        try {
+            const res = await fetch(`/api/slots/available?date=${dateVal}`);
+            const slotsData = await res.json();
+            
+            slotsGrid.innerHTML = '';
+            slotsData.forEach(s => {
+                const isFull = s.available <= 0;
+                const btn = document.createElement('button');
+                btn.className = `flex flex-col items-center justify-center p-3 rounded-lg border focus:outline-none transition-colors ` + 
+                    (isFull 
+                        ? `bg-gray-100 border-gray-200 text-gray-400 cursor-not-allowed` 
+                        : `bg-white border-blue-200 text-blue-900 hover:border-blue-500 hover:bg-blue-50 slot-btn`);
+                
+                btn.disabled = isFull;
+                btn.innerHTML = `
+                    <span class="font-medium text-sm">${s.slot}</span>
+                    <span class="text-xs ${isFull ? 'text-red-500 font-semibold' : 'text-gray-500'} mt-1">${isFull ? 'Full' : s.available + ' / ' + s.total + ' left'}</span>
+                `;
+
+                if (!isFull) {
+                    btn.addEventListener('click', () => {
+                        document.querySelectorAll('.slot-btn').forEach(b => {
+                            b.classList.remove('bg-blue-600', 'text-white', 'border-blue-600', 'ring-2', 'ring-blue-300');
+                            b.classList.add('bg-white', 'text-blue-900', 'border-blue-200');
+                            // Reset internal text colors
+                            b.querySelector('.text-xs').classList.remove('text-blue-100');
+                            b.querySelector('.text-xs').classList.add('text-gray-500');
+                        });
+                        
+                        btn.classList.add('bg-blue-600', 'text-white', 'border-blue-600', 'ring-2', 'ring-blue-300');
+                        btn.classList.remove('bg-white', 'text-blue-900', 'border-blue-200');
+                        btn.querySelector('.text-xs').classList.add('text-blue-100');
+                        btn.querySelector('.text-xs').classList.remove('text-gray-500');
+                        
+                        selectedSlot = s.slot;
+                        bookBtn.classList.remove('hidden');
+                    });
+                }
+                slotsGrid.appendChild(btn);
+            });
+        } catch (err) {
+            slotsGrid.innerHTML = '<p class="text-sm text-red-500 col-span-2">Error loading slots. Try again.</p>';
+        }
+    });
+
+    bookBtn.addEventListener('click', async function() {
+        if (!selectedSlot || !datePicker.value) return;
+
+        bookBtn.disabled = true;
+        bookMsg.textContent = 'Booking...';
+        bookMsg.className = 'text-sm mt-2 text-blue-600';
+
+        try {
+            const res = await fetch('/api/bookings', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    studentId: sid,
+                    date: datePicker.value,
+                    timeSlot: selectedSlot
+                })
+            });
+            const data = await res.json();
+            
+            if (!res.ok) {
+                bookBtn.disabled = false;
+                bookMsg.textContent = data.error || 'Failed to book slot.';
+                bookMsg.className = 'text-sm mt-2 text-red-600';
+            } else {
+                bookMsg.textContent = 'Booking successful! Reloading...';
+                bookMsg.className = 'text-sm mt-2 text-green-600 text-center font-medium';
+                setTimeout(() => window.location.reload(), 1000);
+            }
+        } catch(err) {
+            bookBtn.disabled = false;
+            bookMsg.textContent = 'Network error.';
+            bookMsg.className = 'text-sm mt-2 text-red-600';
+        }
+    });
+})();
+</script>
+{% endblock %}

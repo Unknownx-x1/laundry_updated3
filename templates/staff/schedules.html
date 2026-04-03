@@ -1,0 +1,149 @@
+{% extends "staff/staff_layout.html" %}
+
+{% block staff_content %}
+<div class="space-y-6">
+    <div class="flex items-center justify-between">
+        <div>
+            <h1 class="text-2xl font-bold text-gray-900">Bookings Outline</h1>
+            <p class="text-sm text-gray-500 mt-1">View student laundry bookings by date</p>
+        </div>
+        <div class="flex gap-2 items-center">
+            <label class="text-sm font-medium text-gray-700">Filter Date:</label>
+            <input type="date" id="filter-date" class="border border-gray-300 rounded-md p-2 text-sm focus:ring-blue-500 focus:border-blue-500">
+        </div>
+    </div>
+
+    <div id="loading-bookings" class="flex items-center justify-center py-16 hidden">
+        <svg class="animate-spin h-8 w-8 text-gray-400" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+        </svg>
+    </div>
+
+    <div id="bookings-list" class="space-y-6"></div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+async function loadBookings() {
+    document.getElementById('loading-bookings').classList.remove('hidden');
+    document.getElementById('bookings-list').innerHTML = '';
+    
+    try {
+        const res = await fetch('/api/batches');
+        const bookings = await res.json();
+        
+        let validBookings = bookings.filter(b => b.scheduledDate);
+        
+        const filterDate = document.getElementById('filter-date').value;
+        if (filterDate) {
+            validBookings = validBookings.filter(b => b.scheduledDate === filterDate);
+        }
+
+        const container = document.getElementById('bookings-list');
+        
+        if (validBookings.length === 0) {
+            container.innerHTML = `<div class="rounded-lg border border-dashed border-gray-200 p-12 text-center text-gray-400"><p>No bookings found for the selected view.</p></div>`;
+            document.getElementById('loading-bookings').classList.add('hidden');
+            return;
+        }
+
+        // Group by Date, then by Slot
+        const byDate = {};
+        validBookings.forEach(b => {
+            const date = b.scheduledDate;
+            if (!byDate[date]) byDate[date] = {};
+            const slot = b.timeSlot || 'Any Time';
+            if (!byDate[date][slot]) byDate[date][slot] = [];
+            byDate[date][slot].push(b);
+        });
+
+        const sortedDates = Object.keys(byDate).sort((a,b) => a.localeCompare(b));
+        
+        container.innerHTML = sortedDates.map(date => {
+            const displayDate = new Date(date + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
+            
+            const slots = byDate[date];
+            const sortedSlots = Object.keys(slots).sort();
+            
+            const slotsHtml = sortedSlots.map(slot => {
+                const bList = slots[slot];
+                const rows = bList.map(b => `
+                    <div class="flex items-center justify-between py-2 border-b border-gray-100 last:border-0 hover:bg-gray-50 px-2 rounded">
+                        <div>
+                            <span class="font-medium text-gray-900 text-sm">${b.student ? b.student.name : 'Unknown'}</span>
+                            <span class="text-xs text-gray-500 ml-2">Floor ${b.student ? b.student.floor : '-'}, Room ${b.student ? b.student.roomNumber : '-'}</span>
+                        </div>
+                        <div class="flex items-center gap-3">
+                            <span class="font-mono text-xs bg-gray-100 text-gray-600 px-2 py-0.5 rounded border border-gray-200">${b.token}</span>
+                            <select onchange="updateBookingStatus(${b.id}, this.value)" class="text-xs bg-white border border-gray-300 rounded px-2 py-1 outline-none focus:ring-1 focus:ring-blue-500">
+                                <option value="booked" ${b.status === 'booked' ? 'selected' : ''}>Booked</option>
+                                <option value="collected" ${b.status === 'collected' ? 'selected' : ''}>Submitted</option>
+                                <option value="washing" ${b.status === 'washing' ? 'selected' : ''}>Washing</option>
+                                <option value="washed" ${b.status === 'washed' ? 'selected' : ''}>Washed</option>
+                                <option value="pickedUp" ${b.status === 'pickedUp' ? 'selected' : ''}>Picked Up</option>
+                            </select>
+                        </div>
+                    </div>
+                `).join('');
+                
+                return `
+                    <div class="mb-4 last:mb-0 bg-white border border-gray-100 rounded-lg p-4">
+                        <div class="flex justify-between items-center mb-3">
+                            <h3 class="text-sm font-semibold text-gray-800 bg-gray-100 px-3 py-1 rounded inline-block">${slot}</h3>
+                            <span class="text-xs text-gray-500 font-medium">${bList.length} / 25 Booked</span>
+                        </div>
+                        <div class="space-y-1">
+                            ${rows}
+                        </div>
+                    </div>
+                `;
+            }).join('');
+            
+            return `
+                <div class="bg-white border border-gray-200 rounded-xl shadow-md overflow-hidden">
+                    <div class="px-5 py-3 border-b border-gray-200 bg-gradient-to-r from-blue-50 to-indigo-50 flex items-center justify-between">
+                        <h2 class="font-semibold text-gray-900">${displayDate}</h2>
+                        <span class="text-xs font-medium bg-white border border-blue-200 text-blue-700 px-2 py-1 rounded-full">${Object.values(slots).flat().length} Total Bookings</span>
+                    </div>
+                    <div class="p-4 bg-gray-50/50">
+                        ${slotsHtml}
+                    </div>
+                </div>
+            `;
+        }).join('');
+        
+        document.getElementById('loading-bookings').classList.add('hidden');
+    } catch(err) {
+        console.error(err);
+        document.getElementById('loading-bookings').classList.add('hidden');
+    }
+}
+
+document.getElementById('filter-date').addEventListener('change', loadBookings);
+
+async function updateBookingStatus(id, newStatus) {
+    try {
+        const res = await fetch(`/api/batches/${id}/status`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ status: newStatus, override: true })
+        });
+        if (!res.ok) {
+            const err = await res.json();
+            alert(err.error || 'Failed to update status');
+            loadBookings(); // revert dropdown visually
+        } else {
+            console.log('Status updated successfully');
+        }
+    } catch(err) {
+        console.error(err);
+        alert('Network error while updating status');
+        loadBookings();
+    }
+}
+
+loadBookings();
+</script>
+{% endblock %}

@@ -1,0 +1,124 @@
+{% extends "student/student_layout.html" %}
+
+{% block student_content %}
+<div class="space-y-6">
+    <div>
+        <h1 class="text-2xl font-bold text-gray-900">Laundry Schedule</h1>
+        <p class="text-sm text-gray-500 mt-1">Monthly room schedule uploaded by laundry staff</p>
+    </div>
+
+    <div class="bg-white border border-gray-200 rounded-xl shadow-sm p-5">
+        <div id="schedule-head" class="text-sm font-semibold text-blue-700 mb-3"></div>
+        <div id="schedule-loading" class="flex items-center justify-center py-8">
+            <svg class="animate-spin h-5 w-5 text-gray-400" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg>
+        </div>
+        <div id="schedule-table" class="hidden overflow-x-auto border border-gray-200 rounded-lg"></div>
+        <div id="schedule-empty" class="hidden rounded-lg border border-dashed border-gray-200 p-6 text-center text-sm text-gray-500">No schedule available yet.</div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(async function () {
+    const sid = localStorage.getItem('studentId');
+    if (!sid) {
+        window.location.replace('/student/register');
+        return;
+    }
+
+    try {
+        const studentRes = await fetch('/api/students/' + encodeURIComponent(sid));
+        if (!studentRes.ok) {
+            document.getElementById('schedule-loading').classList.add('hidden');
+            document.getElementById('schedule-empty').classList.remove('hidden');
+            return;
+        }
+
+        const student = await studentRes.json();
+
+        const schedulesRes = await fetch('/api/schedules').catch(() => null);
+        let rows = [];
+        if (schedulesRes && schedulesRes.ok) {
+            const allRows = await schedulesRes.json();
+            rows = Array.isArray(allRows) ? allRows : [];
+        }
+
+        const validRows = rows.filter(r => /^\d{4}-\d{2}-\d{2}$/.test(String(r.date || '')));
+        if (!validRows.length) {
+            const currentMonthRes = await fetch('/api/schedules/current-month').catch(() => null);
+            if (currentMonthRes && currentMonthRes.ok) {
+                const monthPayload = await currentMonthRes.json();
+                if (monthPayload && monthPayload.success && monthPayload.schedulesByDate) {
+                    const grouped = monthPayload.schedulesByDate;
+                    Object.keys(grouped).forEach((dateKey) => {
+                        (grouped[dateKey] || []).forEach((item) => {
+                            rows.push({
+                                date: dateKey,
+                                roomStart: item.roomStart,
+                                roomEnd: item.roomEnd
+                            });
+                        });
+                    });
+                }
+            }
+        }
+
+        const filteredRows = rows.filter(r => /^\d{4}-\d{2}-\d{2}$/.test(String(r.date || '')));
+        if (!filteredRows.length) {
+            document.getElementById('schedule-loading').classList.add('hidden');
+            document.getElementById('schedule-empty').classList.remove('hidden');
+            return;
+        }
+
+        const roomNum = parseInt(String(student.roomNumber || '').replace(/\D/g, ''), 10);
+        const monthKey = filteredRows
+            .map(r => String(r.date).slice(0, 7))
+            .sort((a, b) => a.localeCompare(b))
+            .pop();
+        const monthRows = filteredRows.filter(r => String(r.date).slice(0, 7) === monthKey);
+        const byDate = {};
+        monthRows.forEach((r) => {
+            if (!byDate[r.date]) byDate[r.date] = [];
+            const start = Number(r.roomStart ?? r.room_start);
+            const end = Number(r.roomEnd ?? r.room_end);
+            if (Number.isNaN(start) || Number.isNaN(end)) return;
+            const exists = byDate[r.date].some(x => x.roomStart === start && x.roomEnd === end);
+            if (!exists) byDate[r.date].push({ roomStart: start, roomEnd: end });
+        });
+
+        const [yearStr, monthStr] = monthKey.split('-');
+        const year = parseInt(yearStr, 10);
+        const month = parseInt(monthStr, 10);
+        const daysInMonth = new Date(year, month, 0).getDate();
+        document.getElementById('schedule-head').textContent = 'Schedule for ' + new Date(year, month - 1, 1).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
+
+        const holidayRes = await fetch('/api/schedules/holidays-map').catch(() => null);
+        const holidayPayload = holidayRes && holidayRes.ok ? await holidayRes.json() : { holidayMap: {} };
+        const holidaySet = new Set((holidayPayload.holidayMap || {})[monthKey] || []);
+
+        let html = '<table class="min-w-full border-collapse text-sm"><thead><tr class="bg-gray-100"><th class="border border-gray-300 px-3 py-2 text-center w-20">DATE</th><th class="border border-gray-300 px-3 py-2 text-left">ROOM NO</th></tr></thead><tbody>';
+        for (let day = 1; day <= daysInMonth; day++) {
+            const dateKey = year + '-' + String(month).padStart(2, '0') + '-' + String(day).padStart(2, '0');
+            const dayRows = byDate[dateKey] || [];
+            const ranges = dayRows.map(r => r.roomStart + ' - ' + r.roomEnd);
+            const isHoliday = holidaySet.has(day);
+            const yourDay = dayRows.some(r => !Number.isNaN(roomNum) && roomNum >= r.roomStart && roomNum <= r.roomEnd);
+            const rowClass = isHoliday ? 'bg-slate-700 text-white' : (yourDay ? 'bg-blue-50' : (dayRows.length ? 'bg-white' : 'bg-gray-50/60'));
+            html += '<tr class="' + rowClass + '"><td class="border border-gray-300 px-3 py-2 text-center font-medium ' + (isHoliday ? 'text-white' : (yourDay ? 'text-blue-700' : 'text-gray-800')) + '">' + day + '</td>' +
+                    '<td class="border border-gray-300 px-3 py-2 ' + (isHoliday ? 'text-white font-semibold' : (yourDay ? 'text-blue-700 font-semibold' : 'text-gray-800')) + '">' +
+                    (isHoliday ? 'HOLIDAY' : ((ranges.length ? ranges.join(', ') : '&nbsp;') + (yourDay ? '<span class="ml-2 inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-blue-100 text-blue-800">Your Day</span>' : ''))) + '</td></tr>';
+        }
+        html += '</tbody></table>';
+
+        document.getElementById('schedule-table').innerHTML = html;
+        document.getElementById('schedule-loading').classList.add('hidden');
+        document.getElementById('schedule-table').classList.remove('hidden');
+    } catch (e) {
+        console.error(e);
+        document.getElementById('schedule-loading').classList.add('hidden');
+        document.getElementById('schedule-empty').classList.remove('hidden');
+    }
+})();
+</script>
+{% endblock %}
